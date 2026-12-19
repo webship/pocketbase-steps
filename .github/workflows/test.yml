@@ -96,11 +96,13 @@ jobs:
           COUNTS_ONLY=1 .github/scripts/build-ddev-site.sh > "$RUNNER_TEMP/counts-run-2.txt"
           diff -u "$RUNNER_TEMP/counts-built.txt" "$RUNNER_TEMP/counts-run-2.txt"
 
-      - name: Remove the accounts, check that none is left, and write them again (what the Workspace's "Cancel the test users" and "Add the test users" run)
+      - name: Remove the accounts, check what is left, and write them again (what the Workspace's "Cancel the test users" and "Add the test users" run)
+        # The site keeps its last superuser (it refuses to delete it): the member goes, the superuser stays.
         run: |
-          REMOVE_ACCOUNTS=1 .github/scripts/build-ddev-site.sh
+          REMOVE_ACCOUNTS=1 .github/scripts/build-ddev-site.sh | tee "$RUNNER_TEMP/removed.txt"
+          grep -q '^superuser administrator kept' "$RUNNER_TEMP/removed.txt"
           COUNTS_ONLY=1 .github/scripts/build-ddev-site.sh | tee "$RUNNER_TEMP/counts-removed.txt"
-          ! grep -q '^account ' "$RUNNER_TEMP/counts-removed.txt"
+          ! grep -q '^account member ' "$RUNNER_TEMP/counts-removed.txt"
           ACCOUNTS_ONLY=1 .github/scripts/build-ddev-site.sh
           COUNTS_ONLY=1 .github/scripts/build-ddev-site.sh > "$RUNNER_TEMP/counts-again.txt"
           diff -u "$RUNNER_TEMP/counts-built.txt" "$RUNNER_TEMP/counts-again.txt"

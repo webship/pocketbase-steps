@@ -295,7 +295,8 @@ database container: the app keeps its data in SQLite files of its own):
 
 The site script reads the password from a file only its owner may read, and deletes it; the password never goes on a
 command line of the host. `COUNTS_ONLY=1` prints what the site holds (the accounts, the records of each collection with
-a hash of their content); `ACCOUNTS_ONLY=1` writes the accounts again, `REMOVE_ACCOUNTS=1` removes them, and
+a hash of their content); `ACCOUNTS_ONLY=1` writes the accounts again, `REMOVE_ACCOUNTS=1` removes them (the site
+keeps its last superuser: it refuses to delete it, so `administrator` stays when it is the only one), and
 `TIDY_ONLY=1` removes what a stopped run may leave.
 
 ## Learned from the platform's own tests

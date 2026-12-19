@@ -96,13 +96,17 @@ async function removeAccounts(spec) {
     db.prepare('DELETE FROM users WHERE email = ?').run(account.email);
   }
   db.close();
+  // The site keeps its last superuser: it refuses to delete it (a site with none would ask a visitor to make one).
   for (const account of superusers) {
     try {
       execFileSync(BIN, ['superuser', 'delete', account.email, `--dir=${DATA}`], { stdio: ['ignore', 'ignore', 'ignore'] });
     } catch {
-      // Not there.
+      // Refused, or not there: the check below says which.
     }
-    console.log(`superuser ${account.handle} removed`);
+    const check = new DatabaseSync(`${DATA}/data.db`, { readOnly: true });
+    const left = check.prepare('SELECT COUNT(*) AS n FROM _superusers WHERE email = ?').get(account.email).n;
+    check.close();
+    console.log(left ? `superuser ${account.handle} kept: the site keeps its last superuser` : `superuser ${account.handle} removed`);
   }
 }
 
