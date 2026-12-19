@@ -7,6 +7,7 @@
     "tests/step-definitions/",
     "tests/features/",
     "tests/fixtures/",
+    "site/",
     "README.md",
     "LICENSE",
     "CHANGELOG.md",
