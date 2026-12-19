@@ -1,0 +1,133 @@
+name: Test
+
+on:
+  push:
+    branches:
+      - 2.0.x
+  pull_request:
+    branches:
+      - 2.0.x
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The runs of a pull request share a group, so a newer push cancels the run it supersedes. Every other run (a push to
+# 2.0.x, a run started by hand) gets a group of its own: it is never queued behind another run, and never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  cucumber:
+    # A real app, built in a DDEV project on the runner: the official release binary of the back end at a pinned
+    # release, with the test data of the pack and its accounts. The suite runs twice; a run removes what it makes, and
+    # after each the app must hold what it held before; then the assertions that must fail.
+    name: pocketbase-steps test suite (Node.js ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # 24: the lowest Node.js the pack's engines field accepts; 26: the latest LTS. The site script of the app runs
+        # with the Node.js 24 of the DDEV web container.
+        node: ['24', '26']
+    env:
+      HEADLESS: 'true'
+      FORCE_COLOR: '1'
+      SITE_DIR: ${{ github.workspace }}/../pocketbase-app
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check the JSDoc examples and feature steps against the step regexes
+        run: npm run test:examples
+
+      - name: Check that a feature named on the command line runs alone
+        run: npm run test:paths
+
+      - name: Run cucumber-js dry-run (ambiguity / undefined step check)
+        run: npx cucumber-js --dry-run
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+
+      - name: Install DDEV
+        uses: ddev/github-action-setup-ddev@v1
+        with:
+          autostart: false
+
+      - name: Build the test app (the release binary, the test data, the accounts)
+        run: .github/scripts/build-ddev-site.sh
+
+      - name: Check the app is the one cucumber.js runs against by default
+        run: |
+          DEFAULT_URL="$(LAUNCH_URL= node -e "console.log(require('./cucumber.js').default.worldParameters.launchUrl)")"
+          echo "Built: $LAUNCH_URL, default: $DEFAULT_URL"
+          test "${LAUNCH_URL%/}" = "$DEFAULT_URL"
+
+      - name: Count what the app holds (a run must leave it as it found it)
+        run: COUNTS_ONLY=1 .github/scripts/build-ddev-site.sh | tee "$RUNNER_TEMP/counts-built.txt"
+
+      - name: Run the test suite
+        run: npx cucumber-js
+
+      - name: Check the run left the app as it found it (accounts, records)
+        run: |
+          COUNTS_ONLY=1 .github/scripts/build-ddev-site.sh > "$RUNNER_TEMP/counts-run-1.txt"
+          diff -u "$RUNNER_TEMP/counts-built.txt" "$RUNNER_TEMP/counts-run-1.txt"
+
+      - name: Run the test suite again (on an app it left as it found it)
+        run: npx cucumber-js
+
+      - name: Check the second run left the app as it found it
+        run: |
+          COUNTS_ONLY=1 .github/scripts/build-ddev-site.sh > "$RUNNER_TEMP/counts-run-2.txt"
+          diff -u "$RUNNER_TEMP/counts-built.txt" "$RUNNER_TEMP/counts-run-2.txt"
+
+      - name: Remove the accounts, check that none is left, and write them again (what the Workspace's "Cancel the test users" and "Add the test users" run)
+        run: |
+          REMOVE_ACCOUNTS=1 .github/scripts/build-ddev-site.sh
+          COUNTS_ONLY=1 .github/scripts/build-ddev-site.sh | tee "$RUNNER_TEMP/counts-removed.txt"
+          ! grep -q '^account ' "$RUNNER_TEMP/counts-removed.txt"
+          ACCOUNTS_ONLY=1 .github/scripts/build-ddev-site.sh
+          COUNTS_ONLY=1 .github/scripts/build-ddev-site.sh > "$RUNNER_TEMP/counts-again.txt"
+          diff -u "$RUNNER_TEMP/counts-built.txt" "$RUNNER_TEMP/counts-again.txt"
+
+      - name: Run the assertions that must fail
+        run: npm run test:must-fail
+
+      - name: Show the log of the app
+        if: failure()
+        run: (cd "$SITE_DIR" && ddev logs -s web --tail 150 < /dev/null || true)
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cucumber-report-node-${{ matrix.node }}
+          path: tests/reports/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Upload failure screenshots and videos
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failure-screenshots-node-${{ matrix.node }}
+          path: |
+            screenshots/
+            videos/
+          retention-days: 14
+          if-no-files-found: ignore
